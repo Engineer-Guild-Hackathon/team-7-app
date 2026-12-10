@@ -56,14 +56,9 @@ jobs:
         run: npm run tauri -- build --bundles ${{ matrix.bundles }} ${{ matrix.target }}
       - name: Verify the Windows installer and rendered dashboard
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: powershell
+        timeout-minutes: 5
         run: ../.github/scripts/check-windows-installer.ps1
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
-        with:
-          name: windows-dashboard-check
-          path: ${{ runner.temp }}/windows-dashboard.png
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: study-time-tracker-${{ matrix.platform }}

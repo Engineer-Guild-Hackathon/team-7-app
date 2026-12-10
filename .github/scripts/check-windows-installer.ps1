@@ -37,13 +37,39 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Could not create the release smoke test fixture.'
 }
 
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222'
-$app = Start-Process -FilePath (Join-Path $installDir 'study-time-tracker.exe') -PassThru
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$stderr = Join-Path $env:RUNNER_TEMP 'study-time-tracker-stderr.log'
+$app = Start-Process -FilePath (Join-Path $installDir 'study-time-tracker.exe') -PassThru -RedirectStandardError $stderr
 try {
-    node ../.github/scripts/check-windows-dashboard.mjs (Join-Path $env:RUNNER_TEMP 'windows-dashboard.png')
-    if ($LASTEXITCODE -ne 0) {
-        throw 'The installed app did not pass the Windows dashboard check.'
-    }
+    Write-Host "Started installed application (PID $($app.Id), session $($app.SessionId))."
+    $editor = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'Release Smoke Editor'
+    )
+    $heading = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'StudyTime Tracker'
+    )
+    $scope = [System.Windows.Automation.TreeScope]::Descendants
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        $app.Refresh()
+        if ($app.HasExited) {
+            Get-Content -LiteralPath $stderr
+            throw "The installed application exited with code $($app.ExitCode)."
+        }
+        if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+            $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            if ($window.FindFirst($scope, $heading) -and $window.FindFirst($scope, $editor)) {
+                Write-Host 'Installed Windows app rendered the dashboard and displayed imported data.'
+                exit 0
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+
+    Get-Content -LiteralPath $stderr
+    $database = Join-Path $env:APPDATA 'app.study-time-tracker.desktop/app_usage.db'
+    Write-Host "Window handle: $($app.MainWindowHandle); database created: $(Test-Path -LiteralPath $database)"
+    throw 'Timed out waiting for the installed application to display the dashboard and imported data.'
 } finally {
     if (-not $app.HasExited) {
         Stop-Process -Id $app.Id
