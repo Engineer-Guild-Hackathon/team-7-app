@@ -1,5 +1,7 @@
 "use client"
 
+import { requestApi } from "@/lib/api"
+
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts"
@@ -21,7 +23,7 @@ export function DailyReport() {
         const fetchWeeklyData = async () => {
             try {
                 // 新しく作成したAPIエンドポイントを呼び出す
-                const response = await fetch('/api/daily-summary');
+                const response = await requestApi('/api/daily-summary');
                 if (!response.ok) {
                     throw new Error('データの取得に失敗しました。');
                 }

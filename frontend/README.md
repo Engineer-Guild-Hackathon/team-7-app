@@ -1,9 +1,19 @@
-# 環境構築
-```bash
-npm install # 依存関係のインストール
+# 開発環境
 
-npm run dev # 開発サーバの立ち上げ(localhost:3000)
+Node.js 22 と Rust stable を使用します。OS ごとの前提は [Tauri のセットアップ手順](https://v2.tauri.app/start/prerequisites/) を参照してください。Debian / Ubuntu では、Tauri の前提に加えて前面アプリの取得に必要な開発用ライブラリをインストールします。
+
+```bash
+sudo apt install libxcb-ewmh-dev libxcb-randr0-dev libdbus-1-dev libclang-dev
 ```
+
+このディレクトリで依存関係をインストールし、デスクトップ版を起動できます。
+
+```bash
+npm ci
+npm run tauri -- dev
+```
+
+既存の Next.js 版をブラウザで開くときは `npm run dev` を使います。Web 版の集計は、このディレクトリの `app_usage.db` を読み取ります。PC の自動計測はデスクトップ版で動きます。
 
 # ファイル構成
 ```

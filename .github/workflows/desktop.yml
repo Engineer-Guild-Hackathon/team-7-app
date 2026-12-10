@@ -1,0 +1,124 @@
+name: Desktop
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows
+            runner: windows-latest
+            bundles: nsis
+            target: ""
+          - platform: macOS
+            runner: macos-latest
+            bundles: dmg
+            target: "--target universal-apple-darwin"
+          - platform: Linux
+            runner: ubuntu-24.04
+            bundles: deb,appimage
+            target: ""
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libxcb-ewmh-dev libxcb-randr0-dev libdbus-1-dev libclang-dev
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Install macOS compiler targets
+        if: runner.os == 'macOS'
+        run: rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+      - name: Run Rust tests
+        run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build desktop packages
+        run: npm run tauri -- build --bundles ${{ matrix.bundles }} ${{ matrix.target }}
+      - name: Verify the Windows installer and rendered dashboard
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ../.github/scripts/check-windows-installer.ps1
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-dashboard-check
+          path: ${{ runner.temp }}/windows-dashboard.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: study-time-tracker-${{ matrix.platform }}
+          path: |
+            frontend/src-tauri/target/**/bundle/**/*.exe
+            frontend/src-tauri/target/**/bundle/**/*.dmg
+            frontend/src-tauri/target/**/bundle/**/*.deb
+            frontend/src-tauri/target/**/bundle/**/*.AppImage
+          if-no-files-found: error
+
+  release:
+    name: Draft GitHub Release
+    if: github.event_name == 'push' && github.event.deleted == false && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: study-time-tracker-*
+          path: artifacts
+      - name: Verify tag and create draft with installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(jq -er '.version' frontend/src-tauri/tauri.conf.json)"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Tag $TAG does not match the desktop version v$version."
+            exit 1
+          fi
+
+          shopt -s globstar nullglob
+          windows=(artifacts/study-time-tracker-Windows/**/*.exe)
+          macos=(artifacts/study-time-tracker-macOS/**/*.dmg)
+          debian=(artifacts/study-time-tracker-Linux/**/*.deb)
+          appimage=(artifacts/study-time-tracker-Linux/**/*.AppImage)
+          if [[ ${#windows[@]} != 1 || ${#macos[@]} != 1 || ${#debian[@]} != 1 || ${#appimage[@]} != 1 ]]; then
+            echo "::error::Expected one Windows installer, one macOS DMG, one Debian package, and one AppImage."
+            exit 1
+          fi
+          assets=("${windows[@]}" "${macos[@]}" "${debian[@]}" "${appimage[@]}")
+          for file in "${assets[@]}"; do
+            if [[ ! -s "$file" ]]; then
+              echo "::error::Empty release asset: $file"
+              exit 1
+            fi
+          done
+
+          gh release create "$TAG" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Study Time Tracker $TAG" --generate-notes
