@@ -99,3 +99,11 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Serverless directories
 .serverless/
 
+
+# Tauri desktop builds and local data
+/frontend/desktop-dist/
+/frontend/src-tauri/target/
+/frontend/src-tauri/gen/
+app_usage.db
+app_usage.db-shm
+app_usage.db-wal

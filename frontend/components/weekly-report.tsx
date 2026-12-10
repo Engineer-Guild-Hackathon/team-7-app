@@ -1,5 +1,7 @@
 "use client"
 
+import { requestApi } from "@/lib/api"
+
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts"
@@ -41,7 +43,7 @@ export function WeeklyReport() {
     useEffect(() => {
         const fetchMonthlyData = async () => {
             try {
-                const response = await fetch('/api/weekly-suumary');
+                const response = await requestApi('/api/weekly-suumary');
                 if (!response.ok) {
                     throw new Error('データの取得に失敗しました。');
                 }

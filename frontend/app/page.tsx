@@ -1,6 +1,8 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { notify, requestApi, trackingAvailable } from "@/lib/api"
+
+import { useState, useEffect, useCallback, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Monitor, Settings } from "lucide-react"
@@ -15,8 +17,6 @@ import { AppManagement } from "@/components/app-management"
 import { SettingsDialog } from "@/components/settings-dialog"
 import { WeeklyReport } from "@/components/weekly-report"
 import { DailyReport } from "@/components/daily-report"
-import next from "next"
-import { permission } from "process"
 
 
 interface AppUsage {
@@ -59,17 +59,26 @@ export default function ScreenTimeApp() {
   const [selectedCategory, setSelectedCategory] = useState("study")
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [appUsage, setAppUsage] = useState<AppUsage[]>([])
+  const latestUsage = useRef<AppUsage[]>([])
+  const [canTrack, setCanTrack] = useState(true)
+
+  useEffect(() => {
+    trackingAvailable().then(setCanTrack).catch(console.error)
+  }, [])
+
+  useEffect(() => {
+    latestUsage.current = appUsage
+  }, [appUsage])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const API_BASE_URL = 'http://localhost:3000';
 
   const fetchUsageData = useCallback(async () => {
     console.log("アプリ使用時間データを取得中...");
     // データ取得前にエラーをリセット
     setError(null); 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/app-usage`);
-      if (!res.ok) throw new Error(`APIサーバーからの応答がありません (ステータス: ${res.status})`);
+      const res = await requestApi("/api/app-usage");
+      if (!res.ok) throw new Error(`使用時間データを取得できませんでした (ステータス: ${res.status})`);
       const data: AppUsage[] = await res.json();
 
       console.log(`[成功] ${data.length}件のデータを取得しました。`, data);
@@ -77,7 +86,7 @@ export default function ScreenTimeApp() {
       setAppUsage(data);
     } catch (err: any) {
       console.error("アプリ使用時間の取得に失敗:", err);
-      setError("サーバーへの接続に失敗しました。APIサーバーが起動しているか確認してください。");
+      setError("使用時間データを読み込めませんでした。");
     } finally {
       // 常にローディングを終了
       setIsLoading(false); 
@@ -126,7 +135,7 @@ export default function ScreenTimeApp() {
       console.log(`[API送信] アプリ名: ${appToUpdate.name}, 新カテゴリ: ${newType}`);
 
       // 3. 【後に】見つけておいたアプリ名を使ってAPIにリクエストを送信
-      const res = await fetch(`${API_BASE_URL}/api/update-category`, {
+      const res = await requestApi("/api/update-category", {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ appName: appToUpdate.name, newType }), // 正しいappNameを渡せる
@@ -185,7 +194,7 @@ export default function ScreenTimeApp() {
   const analyzeWithAI = async () => {
     setAiAnalysisLoading(true)
     try {
-      const res = await fetch("/api/ai-analysis", {
+      const res = await requestApi("/api/ai-analysis", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -197,7 +206,7 @@ export default function ScreenTimeApp() {
         }),
       })
       const data = await res.json()
-      setAiAnalysisResult(data.feedback)
+      setAiAnalysisResult(res.ok ? data.feedback : data.message)
     } catch (err) {
       console.error(err)
     } finally {
@@ -206,72 +215,48 @@ export default function ScreenTimeApp() {
   }
 
   
-  /* ローカル通知 */
   useEffect(() => {
-    const now = new Date();
-    const target = new Date();
-    target.setHours(21, 0, 0, 0);
+    if (!settings.notifications) return
 
-    let timeout = target.getTime() - now.getTime();
-    if (timeout < 0) timeout += 24 * 60 * 60 * 1000;
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    const scheduleNotification = () => {
+      const now = new Date()
+      const target = new Date(now)
+      target.setHours(21, 0, 0, 0)
+      if (target <= now) target.setDate(target.getDate() + 1)
 
-    const timer = setTimeout(async() => {
-      try {
-        const res = await fetch("/api/ai-push-report", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            usageData: appUsage.map(app => ({
-              app: app.name,
-              category: app.type,
-              time: app.time/60
-            }))
-          }),
-        });
-        const data = await res.json();
-        const message = data.message;
-
-        console.log("通知: ", message)
-
-        new Notification("AIフィードバック", { body: message });
-      } catch (e) {
-        console.error("通知用API呼び出し失敗: ", e);
-      }
-
-      scheduleNextNotification();
-    }, timeout);
-
-    function scheduleNextNotification() {
-      const nextTarget = new Date();
-      nextTarget.setHours(21, 0, 0, 0);
-      nextTarget.setDate(nextTarget.getDate() + 1);
-      const nextTimeout = nextTarget.getTime() - new Date().getTime();
-
-      setTimeout(async () => {
+      timer = setTimeout(async () => {
         try {
-          const res = await fetch("/api/ai-push-report", {
+          const res = await requestApi("/api/ai-push-report", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              usageData: appUsage.map(app => ({
+              usageData: latestUsage.current.map(app => ({
                 app: app.name,
                 category: app.type,
-                time: app.time/60
-              }))
+                time: app.time / 60,
+              })),
             }),
-          });
-          const data = await res.json();
-          const message = data.message;
-          new Notification("AIフィードバック", { body: message });
-        } catch (e) {
-          console.error("通知用API呼び出し失敗: ", e);
+          })
+          if (res.ok && !cancelled) {
+            const { message } = await res.json()
+            if (!cancelled) await notify("AIフィードバック", message)
+          }
+        } catch (error) {
+          console.error("通知を表示できませんでした:", error)
+        } finally {
+          if (!cancelled) scheduleNotification()
         }
-        scheduleNextNotification();
-      }, nextTimeout);
+      }, target.getTime() - now.getTime())
     }
-    
-    return () => clearTimeout(timer);
-  }, [appUsage]);
+
+    scheduleNotification()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [settings.notifications])
 
   const addAppToCategory = () => {
     if (newApp.trim() && selectedCategory !== "other") {
@@ -378,6 +363,11 @@ export default function ScreenTimeApp() {
       </header>
 
       <div className="container mx-auto px-4 py-6">
+        {!canTrack && (
+          <p role="status" className="mb-4 rounded-md border p-3 text-sm">
+            この Linux セッションではアプリ使用時間の自動計測を利用できません。自動計測には X11 セッションが必要です。
+          </p>
+        )}
         <Tabs defaultValue="dashboard" className="space-y-6">
           <TabsList className="grid w-full grid-cols-5">
             <TabsTrigger value="dashboard">ダッシュボード</TabsTrigger>

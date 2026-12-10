@@ -1,5 +1,7 @@
 "use client"
 
+import { requestApi } from "@/lib/api"
+
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,7 +14,6 @@ import {
     DialogTrigger,
 } from "@/components/ui/dialog"
 import { MessageCircle } from "lucide-react"
-import { conversationTalkMemory } from "@/lib/conversation-talk-memory"
 import ReactMarkdown from "react-markdown"
 
 interface Goal {
@@ -45,109 +46,76 @@ export function AiGoalDialog({ onCreateGoal }: AiGoalDialogProps) {
     const [aiInput, setAiInput] = useState("")
     const [previewGoal, setPreviewGoal] = useState<Goal | null>(null)
 
-    /* 会話履歴を保存 */
-    const [conversation, setConversation] = useState<string[]>([]);
-    /* ユーザとAIそれぞれの発言を会話履歴に送信 */
-    const addUserMessage = (content: string) => {
-        setConversation(prev => [...prev, content]);
-    };
-    const addAiMessage = (content: string) => {
-        setConversation(prev => [...prev, content ]);
-    };
-
-    /* 聞き出している情報を格納 */
     const [goalStatus, setGoalStatus] = useState({
         title: "",
         reason: "",
         outcome: "",
         scope: "",
         deadline: "",
-    });
+    })
+    const [suggestedSubgoals, setSuggestedSubgoals] = useState<{ title: string }[]>([])
+    const [step, setStep] = useState(0)
+    const [isSending, setIsSending] = useState(false)
+    const [error, setError] = useState("")
+    const fields = ["title", "reason", "outcome", "scope", "deadline"] as const
 
-    /* 何回目の会話化を記録 */
-    const [messageConut, setMessageCount] = useState(0)
-
-    // --- 通常の会話 ---
     const sendAiMessage = async () => {
-        if (!aiInput.trim()) return
+        const latestMessage = aiInput.trim()
+        const field = fields[step]
+        if (!latestMessage || !field || isSending) return
 
-        const latestMessage = { role: "user", content: aiInput }
-        setAiInput("")
-
-        const messageToSend = [...conversation, latestMessage.content]
-
-        console.log("送信する前の会話履歴: ", messageToSend)
-
-        /* 呼び出すAPIの切り替え */
-        const apis = [
-            "/api/goal-ai-title",
-            "/api/goal-ai-reason",
-            "/api/goal-ai-outcome",
-            "/api/goal-ai-scope",
-            "/api/goal-ai-deadline",
-            "/api/goal-ai-subgoals",
-        ]
-        const targetApi = apis[messageConut % apis.length]
-
+        setIsSending(true)
+        setError("")
         try {
-        const res = await fetch(targetApi, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                messageToSend,
-                latestMessage,
-                status: goalStatus,
-            }),
-        })
+            const response = await requestApi(`/api/goal-ai-${field}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    conversation: aiConversation.map(({ role, message }) => `${role}: ${message}`).join("\n"),
+                    latestMessage,
+                    status: goalStatus,
+                }),
+            })
+            const data = await response.json()
+            if (!response.ok || typeof data.reply !== "string") {
+                throw new Error(data.message || "AI の返答を取得できませんでした。")
+            }
 
-        const data = await res.json()
-        console.log("JSON部分: ", data.status);
-        console.log("返信部分: ", data.reply)
-
-        setAiConversation(prev => [
-            ...prev,
-            { role: "user", message: latestMessage.content },
-            { role: "AI", message: data.reply },
-        ])
-        if (data.subgoalsReply) {
-            setAiConversation(prev => [
-                ...prev,
-                { role: "AI", message: data.subgoalsReply }
-            ])
-        }
-        addAiMessage(data.reply)
-        addUserMessage(latestMessage.content)
-
-        setGoalStatus(data.status);
-        setMessageCount(prev => prev + 1)
+            const messages = [
+                { role: "user", message: latestMessage },
+                { role: "AI", message: data.reply },
+            ]
+            if (data.subgoalsReply) messages.push({ role: "AI", message: data.subgoalsReply })
+            setAiConversation(previous => [...previous, ...messages])
+            setAiInput("")
+            if (typeof data.status === "string" && data.status.trim()) {
+                setGoalStatus(previous => ({ ...previous, [field]: data.status }))
+                setStep(previous => previous + 1)
+            }
+            if (Array.isArray(data.subgoals)) {
+                setSuggestedSubgoals(data.subgoals.filter((subgoal: { title?: unknown } | null) => typeof subgoal?.title === "string"))
+            }
         } catch (error) {
-            console.error(error)
+            setError(error instanceof Error ? error.message : "AI の返答を取得できませんでした。")
+        } finally {
+            setIsSending(false)
         }
-
     }
 
-    // --- 提案確認で JSON を生成 ---
-    const generateAiGoal = async () => {
-        console.log("JSON生成前の会話履歴: ", conversation)
-        try {
-        const res = await fetch("/api/goal-ai-goal", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                conversation,
-            }),
+    const generateAiGoal = () => {
+        const id = Date.now().toString()
+        setPreviewGoal({
+            ...goalStatus,
+            id,
+            progress: 0,
+            subGoals: suggestedSubgoals.map((subgoal, index) => ({
+                id: `${id}-${index + 1}`,
+                title: subgoal.title,
+                completed: false,
+                dueDate: "",
+            })),
+            createdAt: new Date().toISOString(),
         })
-
-        const data = await res.json()
-        console.log(data.goal);
-        if (data.type === "goal") {
-            setPreviewGoal(data.goal)
-        } else {
-            console.warn("JSON生成失敗:", data)
-        }
-        } catch (error) {
-        console.error(error)
-        }
     }
 
     return (
@@ -197,13 +165,17 @@ export function AiGoalDialog({ onCreateGoal }: AiGoalDialogProps) {
                 value={aiInput}
                 onChange={(e) => setAiInput(e.target.value)}
                 placeholder="メッセージを入力..."
-                onKeyPress={(e) => e.key === "Enter" && sendAiMessage()}
+                disabled={isSending || step === fields.length}
+                onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) void sendAiMessage()
+                }}
                 />
-                <Button onClick={sendAiMessage}>送信</Button>
+                <Button onClick={sendAiMessage} disabled={isSending || step === fields.length}>送信</Button>
             </div>
 
             {/* --- 提案ボタン & プレビュー --- */}
-            {aiConversation.length >= 4 && (
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            {step === fields.length && (
                 <>
                 <Button onClick={generateAiGoal} className="w-full">
                     AIが提案する目標を作成
@@ -225,6 +197,10 @@ export function AiGoalDialog({ onCreateGoal }: AiGoalDialogProps) {
                         onClick={() => {
                         onCreateGoal(previewGoal)
                         setPreviewGoal(null)
+                        setAiConversation([])
+                        setGoalStatus({ title: "", reason: "", outcome: "", scope: "", deadline: "" })
+                        setSuggestedSubgoals([])
+                        setStep(0)
                         setIsAiDialogOpen(false)
                         }}
                     >
