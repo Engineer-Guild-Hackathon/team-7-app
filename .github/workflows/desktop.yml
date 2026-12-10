@@ -66,7 +66,7 @@ jobs:
             frontend/src-tauri/target/**/bundle/**/*.exe
             frontend/src-tauri/target/**/bundle/**/*.dmg
             frontend/src-tauri/target/**/bundle/**/*.deb
-            frontend/src-tauri/target/**/bundle/**/*.AppImage
+            frontend/src-tauri/target/**/bundle/appimage/*_amd64.AppImage
           if-no-files-found: error
 
   release:
@@ -101,7 +101,7 @@ jobs:
           windows=(artifacts/study-time-tracker-Windows/**/*.exe)
           macos=(artifacts/study-time-tracker-macOS/**/*.dmg)
           debian=(artifacts/study-time-tracker-Linux/**/*.deb)
-          appimage=(artifacts/study-time-tracker-Linux/**/*.AppImage)
+          appimage=(artifacts/study-time-tracker-Linux/**/*_"$version"_amd64.AppImage)
           if [[ ${#windows[@]} != 1 || ${#macos[@]} != 1 || ${#debian[@]} != 1 || ${#appimage[@]} != 1 ]]; then
             echo "::error::Expected one Windows installer, one macOS DMG, one Debian package, and one AppImage."
             exit 1
